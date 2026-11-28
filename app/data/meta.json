@@ -1,57 +1,278 @@
 {
- "name": "Gurugram: Cyber City, DLF Phase 1-3, Udyog Vihar",
+ "name": "Gurugram",
  "bbox": [
-  28.472,
-  77.064,
-  28.517,
+  28.375,
+  76.978,
+  28.527,
   77.115
  ],
  "origin": {
-  "lat0": 28.494500000000002,
-  "lon0": 77.08949999999999,
-  "mx": 97835.01942681418,
+  "lat0": 28.451,
+  "lon0": 77.0465,
+  "mx": 97875.31172850243,
   "my": 110574.0
+ },
+ "tiles": {
+  "size_m": 2500,
+  "x_min": -6704.458853402439,
+  "y_min": -8403.624000000056,
+  "cols": 6,
+  "rows": 7,
+  "list": [
+   [
+    0,
+    0,
+    973
+   ],
+   [
+    1,
+    0,
+    1376
+   ],
+   [
+    2,
+    0,
+    5031
+   ],
+   [
+    3,
+    0,
+    2564
+   ],
+   [
+    4,
+    0,
+    1696
+   ],
+   [
+    5,
+    0,
+    77
+   ],
+   [
+    0,
+    1,
+    3316
+   ],
+   [
+    1,
+    1,
+    1684
+   ],
+   [
+    2,
+    1,
+    4254
+   ],
+   [
+    3,
+    1,
+    3393
+   ],
+   [
+    4,
+    1,
+    2462
+   ],
+   [
+    5,
+    1,
+    1271
+   ],
+   [
+    0,
+    2,
+    4426
+   ],
+   [
+    1,
+    2,
+    4662
+   ],
+   [
+    2,
+    2,
+    6883
+   ],
+   [
+    3,
+    2,
+    7912
+   ],
+   [
+    4,
+    2,
+    6452
+   ],
+   [
+    5,
+    2,
+    1774
+   ],
+   [
+    0,
+    3,
+    9034
+   ],
+   [
+    1,
+    3,
+    16838
+   ],
+   [
+    2,
+    3,
+    8670
+   ],
+   [
+    3,
+    3,
+    7724
+   ],
+   [
+    4,
+    3,
+    5412
+   ],
+   [
+    5,
+    3,
+    214
+   ],
+   [
+    0,
+    4,
+    5214
+   ],
+   [
+    1,
+    4,
+    14011
+   ],
+   [
+    2,
+    4,
+    8767
+   ],
+   [
+    3,
+    4,
+    5815
+   ],
+   [
+    4,
+    4,
+    9641
+   ],
+   [
+    5,
+    4,
+    2622
+   ],
+   [
+    0,
+    5,
+    3096
+   ],
+   [
+    1,
+    5,
+    11058
+   ],
+   [
+    2,
+    5,
+    6788
+   ],
+   [
+    3,
+    5,
+    5403
+   ],
+   [
+    4,
+    5,
+    5869
+   ],
+   [
+    5,
+    5,
+    1124
+   ],
+   [
+    0,
+    6,
+    1409
+   ],
+   [
+    1,
+    6,
+    2921
+   ],
+   [
+    2,
+    6,
+    4843
+   ],
+   [
+    3,
+    6,
+    4972
+   ],
+   [
+    4,
+    6,
+    3479
+   ],
+   [
+    5,
+    6,
+    1910
+   ]
+  ]
  },
  "tz": "Asia/Kolkata",
  "built": "2026-11-28",
  "buildings": {
-  "count": 24258,
-  "osm_footprints": 14679,
-  "satellite_blocks": 9579,
+  "count": 207040,
+  "osm_footprints": 111366,
+  "satellite_blocks": 95674,
   "by_source": {
-   "raster": 14271,
-   "default": 317,
-   "levels": 84,
-   "tag": 7,
-   "block": 9579
+   "raster": 108426,
+   "default": 2523,
+   "block": 95674,
+   "levels": 398,
+   "tag": 19
   },
-  "max_h": 96.5,
-  "osm_covers_raster_built_share": 0.582,
-  "with_blocks_covers_share": 0.807
+  "max_h": 171.5,
+  "osm_covers_raster_built_share": 0.446,
+  "with_blocks_covers_share": 0.751
  },
  "height_agreement": {
-  "n": 91,
-  "median_abs_diff_m": 3.5,
-  "p90_abs_diff_m": 11.2,
+  "n": 417,
+  "median_abs_diff_m": 3.0,
+  "p90_abs_diff_m": 12.2,
   "note": "OSM-tagged height (or levels x 3.5 m) against the Open Buildings 2.5D raster for the same footprint"
  },
  "graph": {
-  "nodes": 3244,
-  "edges": 4005,
-  "km": 311.1,
-  "km_before_cleanup": 332.0,
+  "nodes": 47336,
+  "edges": 61868,
+  "km": 4206.0,
+  "km_private": 834.5,
+  "km_before_cleanup": 4240.6,
   "dropped": {
-   "no access": 1385,
-   "motorway": 24,
-   "trunk": 18,
-   "construction": 4,
-   "trunk_link": 14,
-   "motorway_link": 13,
-   "elevator": 2,
-   "driveway/parking": 24
+   "construction": 26,
+   "trunk": 133,
+   "motorway": 83,
+   "motorway_link": 53,
+   "trunk_link": 33,
+   "no access": 28,
+   "driveway/parking": 243,
+   "corridor": 21,
+   "elevator": 2
   }
  },
- "trees_mapped": 2,
+ "trees_mapped": 58,
  "sources": [
   {
    "name": "OpenStreetMap",
@@ -65,5 +286,22 @@
    "licence": "CC BY 4.0",
    "url": "https://sites.research.google/gr/open-buildings/temporal"
   }
- ]
+ ],
+ "places": {
+  "count": 3776,
+  "by_kind": {
+   "area": 220,
+   "station": 20,
+   "mall or market": 90,
+   "park or sports": 132,
+   "hospital": 209,
+   "school or college": 105,
+   "society or building": 1110,
+   "place of worship": 36,
+   "hotel": 82,
+   "other": 554,
+   "food": 468,
+   "shop": 750
+  }
+ }
 }

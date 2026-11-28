@@ -1,13 +1,18 @@
-"""Pilot-area settings shared by every pipeline step.
+"""Area settings shared by every pipeline step.
 
-Change BBOX (south, west, north, east) and re-run `python3 build.py` to move the pilot.
+Change BBOX (south, west, north, east) and re-run `python3 build.py` to move or grow the area.
+The area is cut into square tiles of TILE_M metres; the app loads only the tiles it needs.
 """
 import math
 import os
 
-NAME = "Gurugram: Cyber City, DLF Phase 1-3, Udyog Vihar"
-BBOX = (28.472, 77.064, 28.517, 77.115)  # south, west, north, east
+NAME = "Gurugram"
+# Sector 1 / Palam Vihar in the north-west, Sector 36 in the west, Sectors 60-68 in the south,
+# Cyber City and DLF Phase 1-5 in the east
+BBOX = (28.375, 76.978, 28.527, 77.115)  # south, west, north, east
+TILE_M = 2500
 UTM_ZONE = 43  # 72E-78E; Mumbai is also zone 43
+S2_PREFIX = "39"  # Open Buildings manifest prefix: 39 = Delhi NCR, 3b = Mumbai
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 CACHE = os.path.join(HERE, ".cache")
@@ -17,10 +22,23 @@ LAT0 = (BBOX[0] + BBOX[2]) / 2
 LON0 = (BBOX[1] + BBOX[3]) / 2
 MX = 111320.0 * math.cos(math.radians(LAT0))  # metres per degree of longitude
 MY = 110574.0  # metres per degree of latitude
+X_MIN, Y_MIN = (BBOX[1] - LON0) * MX, (BBOX[0] - LAT0) * MY
+X_MAX, Y_MAX = (BBOX[3] - LON0) * MX, (BBOX[2] - LAT0) * MY
+COLS = int(math.ceil((X_MAX - X_MIN) / TILE_M))
+ROWS = int(math.ceil((Y_MAX - Y_MIN) / TILE_M))
+
+
+def tile_of(x, y):
+    """Tile (column, row) of a point in local metres, clamped to the grid."""
+    return (min(COLS - 1, max(0, int((x - X_MIN) // TILE_M))), min(ROWS - 1, max(0, int((y - Y_MIN) // TILE_M))))
+
+
+def to_ll(x, y):
+    return LAT0 + y / MY, LON0 + x / MX
 
 
 def to_xy(lat, lon):
-    """Local metres east/north of the pilot centre. The app uses the same formula."""
+    """Local metres east/north of the area centre. The app uses the same formula."""
     return (lon - LON0) * MX, (lat - LAT0) * MY
 
 

@@ -4,7 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <title>SunRun: run where the sun shines</title>
-<meta name="description" content="Pick a start, a distance and a time. SunRun finds the running loop with the most direct sunlight, using building shadows. Gurugram pilot.">
+<meta name="description" content="Pick a start, a distance and a time. SunRun finds the running loop with the most direct sunlight, using building shadows. Gurugram.">
 <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Ccircle cx='16' cy='16' r='7' fill='%23f0a800'/%3E%3Cg stroke='%23f0a800' stroke-width='2.6' stroke-linecap='round'%3E%3Cpath d='M16 2v4M16 26v4M2 16h4M26 16h4M6 6l3 3M23 23l3 3M6 26l3-3M23 9l3-3'/%3E%3C/g%3E%3C/svg%3E">
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
@@ -20,7 +20,7 @@
       <div class="brand-row">
         <svg class="mark" viewBox="0 0 32 32" aria-hidden="true"><circle cx="16" cy="16" r="6.5"/><g stroke-linecap="round"><path d="M16 2.5v4M16 25.5v4M2.5 16h4M25.5 16h4M6.4 6.4l2.9 2.9M22.7 22.7l2.9 2.9M6.4 25.6l2.9-2.9M22.7 9.3l2.9-2.9"/></g></svg>
         <h1>SunRun</h1>
-        <span class="chip" id="pilot-chip">Gurugram pilot</span>
+        <span class="chip" id="pilot-chip">Gurugram</span>
       </div>
       <p class="tag">Run where the sun shines.</p>
     </header>
@@ -28,7 +28,11 @@
     <section class="setup" aria-label="Route setup">
       <div class="field">
         <div class="label-row"><label>Start</label><button class="link" id="btn-locate" type="button">Use my location</button></div>
-        <p class="hint" id="start-text">Tap the map to move the start pin.</p>
+        <div class="search">
+          <input id="search" type="search" placeholder="Search a place, society, metro station, sector" autocomplete="off" aria-label="Search for a start point" aria-controls="search-results">
+          <ul id="search-results" role="listbox" hidden></ul>
+        </div>
+        <p class="hint" id="start-text">Or tap the map to move the start pin.</p>
       </div>
 
       <div class="field">
@@ -72,6 +76,7 @@
         <div class="checks">
           <label><input type="checkbox" id="avoid-major" checked> Avoid main roads</label>
           <label><input type="checkbox" id="prefer-foot"> Prefer footpaths</label>
+          <label title="Roads inside gated colonies and societies. Use this if you live in one."><input type="checkbox" id="allow-private"> Use colony roads</label>
         </div>
       </div>
 
@@ -129,6 +134,36 @@
       </div>
     </div>
 
+    <div class="nav" id="nav" hidden>
+      <div class="nav-top">
+        <svg id="nav-arrow" viewBox="0 0 48 48" aria-hidden="true"><path d="M24 6l13 15h-8.5v21h-9V21H11z"/></svg>
+        <div class="nav-turn">
+          <b id="nav-turn-main">Follow the loop</b>
+          <span id="nav-turn-sub"></span>
+        </div>
+      </div>
+      <div class="nav-sun" id="nav-sun"></div>
+      <div class="nav-bottom">
+        <div class="nav-off" id="nav-off" hidden><span id="nav-off-text"></span><button type="button" id="nav-rejoin">Reroute</button></div>
+        <div class="nav-stats">
+          <div><b id="nav-done">0.0</b><span>km done</span></div>
+          <div><b id="nav-left">0.0</b><span>km left</span></div>
+          <div><b id="nav-time">0:00</b><span>time</span></div>
+          <div><b id="nav-pace">-</b><span>min/km</span></div>
+        </div>
+        <div class="nav-check">
+          <span>Right here it is</span>
+          <button type="button" data-obs="sunny">Sunny</button>
+          <button type="button" data-obs="shaded">Shade</button>
+          <em id="nav-score"></em>
+        </div>
+        <div class="nav-actions">
+          <button type="button" id="nav-recenter">Recenter</button>
+          <button type="button" id="nav-end">End run</button>
+        </div>
+      </div>
+    </div>
+
     <div class="banner" id="banner" hidden></div>
   </main>
 </div>
@@ -140,9 +175,10 @@
     <li><b>Sun.</b> For your date and time it works out where the sun is in the sky (direction and height) for Gurugram.</li>
     <li><b>Shadows.</b> Every building is a box: its footprint from OpenStreetMap, its height from a tag or from Google's Open Buildings 2.5D satellite estimate. A spot on a street is shaded when a building stands between it and the sun.</li>
     <li><b>Your pace.</b> A loop is checked point by point at the time you will actually reach each point, not only at the start time.</li>
-    <li><b>Loops.</b> It builds around twenty loops of your distance from the start, scores each one on sun, street type, distance fit and data quality, and shows the best three next to a plain loop that ignores the sun.</li>
+    <li><b>Loops.</b> It builds about forty loops of your distance from the start, scores each one on sun, street type, distance fit and data quality, and shows the best three next to a plain loop that ignores the sun.</li>
+    <li><b>Run.</b> "Start run" follows your phone's GPS along the loop: turns, distance left, and whether the stretch ahead is in sun. The "Sunny" and "Shade" buttons record what you really see, so the model can be checked.</li>
   </ol>
-  <h3>The data in this pilot</h3>
+  <h3>The data</h3>
   <div id="info-data"></div>
   <h3>What it does not know</h3>
   <ul>
@@ -153,7 +189,7 @@
     <li>Most building heights are estimates, and early or late in the day a small height error moves a shadow a long way.</li>
   </ul>
   <h3>Your feedback</h3>
-  <p>Feedback you give is saved only in this browser. <button class="link" id="btn-export" type="button">Download it as a file</button></p>
+  <p>Feedback and the sun checks you tap during a run are saved only in this browser. <button class="link" id="btn-export" type="button">Download it as a file</button></p>
   <p class="credits">Map data © OpenStreetMap contributors (ODbL). Heights: Google Open Buildings 2.5D Temporal (CC BY 4.0). Basemap tiles: OpenFreeMap. Sun maths: SunCalc. Map: MapLibre GL JS.</p>
 </dialog>
 

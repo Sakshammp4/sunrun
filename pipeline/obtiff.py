@@ -10,6 +10,7 @@ Bands: building_fractional_count, building_height (metres), building_presence (0
 import json
 import os
 import struct
+import threading
 import zlib
 from concurrent.futures import ThreadPoolExecutor
 
@@ -19,6 +20,9 @@ import requests
 BUCKET = "https://storage.googleapis.com/open-buildings-temporal-data/v1"
 BANDS = {"count": 0, "height": 1, "presence": 2}
 _session = requests.Session()
+_session.mount("https://", requests.adapters.HTTPAdapter(pool_connections=4, pool_maxsize=40))
+_tiffs = {}
+_lock = threading.Lock()
 
 
 def _get(url, start, end):
@@ -135,7 +139,11 @@ def read_utm_window(man, band, ux0, uy0, ux1, uy1, step=2):
         left, top = t["translateX"], t["translateY"]
         if left >= ux1 or left + tw * res <= ux0 or top <= uy0 or top - th * res >= uy1:
             continue
-        tif = Tiff(prefix + src["uris"][0])
+        url = prefix + src["uris"][0]
+        with _lock:  # one header read per file, shared by every tile that touches it
+            tif = _tiffs.get(url)
+            if tif is None:
+                tif = _tiffs[url] = Tiff(url)
         # window in this tile's pixels, snapped to `step` so blocks line up across tiles
         px0 = max(0, int(round((ux0 - left) / res)))
         py0 = max(0, int(round((top - uy1) / res)))

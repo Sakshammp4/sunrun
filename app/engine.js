@@ -1,9 +1,13 @@
-/* SunRun engine: sun position, building shadows, time-aware loop routing.
-   No DOM in here, so the same file runs in the browser and in Node (see ../pipeline/test_engine.mjs).
+/* SunRun engine: sun position, building shadows, time-aware loop routing, run tracking.
+   No DOM in here, so the same file runs in the browser and in Node (see ../pipeline/test_engine.cjs).
 
    Model: clear-sky geometry. A point is in shade when the straight line from it to the sun
    passes through a building prism (footprint x height). Trees, clouds, flyovers and terrain
-   are not in the model. */
+   are not in the model.
+
+   The street graph covers the whole area and is loaded once. Buildings come in square tiles
+   (addTile) because the whole city is too much for a phone; shade is only known where the
+   tiles around a point have been added. */
 (function (root) {
   'use strict';
 
@@ -14,6 +18,7 @@
   const MIN_ALT = 2 * Math.PI / 180; // below this the sun is treated as not giving direct light
   const SLOT_MIN = 5;         // minutes, time bucket for cached street-level sun
   const SUNNY = 0.7, SHADED = 0.3; // direct-sun fraction thresholds (PRD 8.4, to be validated)
+  const PRIVATE = 16;         // edge flag: inside a gated colony or society
 
   // how pleasant each road class is on foot, 0..1 (class ids come from pipeline/build.py)
   const PED_SCORE = [1.0, 0.85, 0.65, 0.55, 0.35, 0.15, 0.6];
@@ -25,45 +30,59 @@
     shade:    { lambda: 4.0, want: 0, w: { s: 0.60, p: 0.20, d: 0.10, u: 0.10 } },
   };
 
-  function create(meta, bjson, gjson, SunCalc) {
+  function create(meta, gjson, SunCalc) {
     const O = meta.origin;
     const toLngLat = (x, y) => [O.lon0 + x / O.mx, O.lat0 + y / O.my];
     const toXY = (lng, lat) => [(lng - O.lon0) * O.mx, (lat - O.lat0) * O.my];
     const [S, W, N, E] = meta.bbox;
     const [minX, minY] = toXY(W, S), [maxX, maxY] = toXY(E, N);
 
-    // ---------- buildings ----------
-    const nb = bjson.b.length;
-    const bH = new Float32Array(nb), bSrc = new Uint8Array(nb), bRing = new Array(nb);
-    const bBox = new Float32Array(nb * 4);
-    let maxH = 0;
-    for (let i = 0; i < nb; i++) {
-      const [h, src, flat] = bjson.b[i];
-      const r = new Float32Array(flat.length);
-      let x0 = 1e9, y0 = 1e9, x1 = -1e9, y1 = -1e9;
-      for (let k = 0; k < flat.length; k += 2) {
-        const x = flat[k] / 10, y = flat[k + 1] / 10;
-        r[k] = x; r[k + 1] = y;
-        if (x < x0) x0 = x; if (x > x1) x1 = x; if (y < y0) y0 = y; if (y > y1) y1 = y;
-      }
-      bH[i] = h; bSrc[i] = src; bRing[i] = r;
-      bBox.set([x0, y0, x1, y1], i * 4);
-      if (h > maxH) maxH = h;
-    }
+    // ---------- buildings (grow as tiles arrive) ----------
+    const bH = [], bSrc = [], bRing = [], bBox = [];
+    let maxH = 0, version = 0;
     const gx0 = minX - 200, gy0 = minY - 200;
     const gw = Math.ceil((maxX - minX + 400) / CELL), gh = Math.ceil((maxY - minY + 400) / CELL);
     const cells = new Array(gw * gh), cellMaxH = new Float32Array(gw * gh);
-    for (let i = 0; i < nb; i++) {
-      const cx0 = Math.max(0, Math.floor((bBox[i * 4] - gx0) / CELL)), cx1 = Math.min(gw - 1, Math.floor((bBox[i * 4 + 2] - gx0) / CELL));
-      const cy0 = Math.max(0, Math.floor((bBox[i * 4 + 1] - gy0) / CELL)), cy1 = Math.min(gh - 1, Math.floor((bBox[i * 4 + 3] - gy0) / CELL));
-      for (let cy = cy0; cy <= cy1; cy++) for (let cx = cx0; cx <= cx1; cx++) {
-        const c = cy * gw + cx;
-        (cells[c] || (cells[c] = [])).push(i);
-        if (bH[i] > cellMaxH[c]) cellMaxH[c] = bH[i];
+    let seen = new Int32Array(1024), stamp = 0;
+    const slotCache = new Map();
+
+    function addTile(tjson) {
+      const first = bH.length;
+      for (const [h, src, flat] of tjson.b) {
+        const i = bH.length;
+        const r = new Float32Array(flat.length);
+        let x0 = 1e9, y0 = 1e9, x1 = -1e9, y1 = -1e9;
+        for (let k = 0; k < flat.length; k += 2) {
+          const x = flat[k] / 10, y = flat[k + 1] / 10;
+          r[k] = x; r[k + 1] = y;
+          if (x < x0) x0 = x; if (x > x1) x1 = x; if (y < y0) y0 = y; if (y > y1) y1 = y;
+        }
+        bH.push(h); bSrc.push(src); bRing.push(r); bBox.push(x0, y0, x1, y1);
+        if (h > maxH) maxH = h;
+        const cx0 = Math.max(0, Math.floor((x0 - gx0) / CELL)), cx1 = Math.min(gw - 1, Math.floor((x1 - gx0) / CELL));
+        const cy0 = Math.max(0, Math.floor((y0 - gy0) / CELL)), cy1 = Math.min(gh - 1, Math.floor((y1 - gy0) / CELL));
+        for (let cy = cy0; cy <= cy1; cy++) for (let cx = cx0; cx <= cx1; cx++) {
+          const c = cy * gw + cx;
+          (cells[c] || (cells[c] = [])).push(i);
+          if (h > cellMaxH[c]) cellMaxH[c] = h;
+        }
       }
+      if (seen.length < bH.length) { const s2 = new Int32Array(Math.max(bH.length, seen.length * 2)); s2.set(seen); seen = s2; }
+      slotCache.clear(); // street sun changes where the new buildings stand
+      version++;
+      return { first, count: bH.length - first };
     }
-    const seen = new Int32Array(nb);
-    let stamp = 0;
+
+    // tiles: which exist, and which a box touches
+    const T = meta.tiles || null;
+    const tileHas = new Set(T ? T.list.map((t) => t[0] + '_' + t[1]) : []);
+    const tileOf = (x, y) => T ? [Math.min(T.cols - 1, Math.max(0, Math.floor((x - T.x_min) / T.size_m))), Math.min(T.rows - 1, Math.max(0, Math.floor((y - T.y_min) / T.size_m)))] : [0, 0];
+    function tilesIn(x0, y0, x1, y1) {
+      if (!T) return [];
+      const [a, b] = tileOf(x0, y0), [c, d] = tileOf(x1, y1), out = [];
+      for (let j = b; j <= d; j++) for (let i = a; i <= c; i++) if (tileHas.has(i + '_' + j)) out.push(i + '_' + j);
+      return out;
+    }
 
     // ---------- sun ----------
     function sun(date) {
@@ -136,7 +155,7 @@
     const nx = new Float32Array(nn), ny = new Float32Array(nn);
     for (let i = 0; i < nn; i++) { nx[i] = gjson.nodes[i][0] / 10; ny[i] = gjson.nodes[i][1] / 10; }
     const eA = new Int32Array(ne), eB = new Int32Array(ne), eCls = new Uint8Array(ne), eFlag = new Uint8Array(ne), eName = new Int32Array(ne);
-    const eLen = new Float32Array(ne), ePts = new Array(ne);
+    const eLen = new Float32Array(ne), ePts = new Array(ne), eTile = new Array(ne);
     const sOff = new Int32Array(ne + 1); // sample offsets per edge
     const sxy = [];
     const adj = Array.from({ length: nn }, () => []);
@@ -151,6 +170,8 @@
       const n = Math.max(1, Math.round(len / SAMPLE));
       sOff[e] = sxy.length / 2;
       for (let i = 0; i < n; i++) { const q = along(p, (i + 0.5) / n * len); sxy.push(q[0], q[1]); }
+      const mid = along(p, len / 2);
+      eTile[e] = tileOf(mid[0], mid[1]).join('_');
     }
     sOff[ne] = sxy.length / 2;
     const samples = new Float32Array(sxy);
@@ -164,6 +185,21 @@
       return [p[0], p[1]];
     }
 
+    // public network: streets outside gated colonies. Its largest connected piece is where a
+    // loop can go when the runner has not asked for colony roads.
+    const comp = new Int32Array(nn);
+    for (let i = 0; i < nn; i++) comp[i] = i;
+    const findC = (x) => { while (comp[x] !== x) { comp[x] = comp[comp[x]]; x = comp[x]; } return x; };
+    for (let e = 0; e < ne; e++) if (!(eFlag[e] & PRIVATE)) comp[findC(eA[e])] = findC(eB[e]);
+    const compLen = new Map();
+    for (let e = 0; e < ne; e++) if (!(eFlag[e] & PRIVATE)) { const c = findC(eA[e]); compLen.set(c, (compLen.get(c) || 0) + eLen[e]); }
+    let mainPub = -1, mainLen = -1;
+    for (const [c, l] of compLen) if (l > mainLen) { mainLen = l; mainPub = c; }
+    const pubDeg = new Uint8Array(nn);
+    for (let e = 0; e < ne; e++) if (!(eFlag[e] & PRIVATE)) { pubDeg[eA[e]]++; pubDeg[eB[e]]++; }
+    const nodeOk = (i, allowPrivate) => allowPrivate || (pubDeg[i] > 0 && findC(i) === mainPub);
+    const degree = (i, allowPrivate) => allowPrivate ? adj[i].length : pubDeg[i];
+
     // node lookup grid
     const NC = 120, ngw = Math.ceil((maxX - minX) / NC) + 1, ngh = Math.ceil((maxY - minY) / NC) + 1;
     const ncell = new Array(ngw * ngh);
@@ -171,7 +207,6 @@
       const c = Math.floor((ny[i] - minY) / NC) * ngw + Math.floor((nx[i] - minX) / NC);
       (ncell[c] || (ncell[c] = [])).push(i);
     }
-    const degree = (i) => adj[i].length;
     function nearestNode(x, y, ok) {
       const cx = Math.floor((x - minX) / NC), cy = Math.floor((y - minY) / NC);
       let best = -1, bd = Infinity;
@@ -190,9 +225,9 @@
       }
       return { node: best, dist: Math.sqrt(bd) };
     }
+    const snap = (x, y, allowPrivate) => nearestNode(x, y, (i) => nodeOk(i, allowPrivate));
 
     // ---------- sun on streets, cached per 5-minute slot ----------
-    const slotCache = new Map();
     const slotOf = (ms) => Math.round(ms / (SLOT_MIN * 60000));
     function slotArr(slot) {
       let a = slotCache.get(slot);
@@ -215,19 +250,23 @@
       a.f[e] = v;
       return v;
     }
-    function networkSun(date) {
+    /* Sun fraction of every street whose tile passes `ok`; -1 for the rest. */
+    function networkSun(date, ok) {
       const slot = slotOf(date.getTime());
-      for (let e = 0; e < ne; e++) edgeSun(e, slot);
+      for (let e = 0; e < ne; e++) if (!ok || ok(eTile[e])) edgeSun(e, slot);
       return slotArr(slot).f;
     }
 
     // ---------- shortest path ----------
-    function dijkstra(src, dst, cost) {
-      const dist = new Float64Array(nn).fill(Infinity), via = new Int32Array(nn).fill(-1);
+    const dist = new Float64Array(nn), via = new Int32Array(nn), gen = new Int32Array(nn);
+    let run = 0;
+    /* Dijkstra from src. Stops at dst, or (dst < 0) when everything within `limit` cost is
+       settled. dist/via are valid for nodes whose gen equals the current run. */
+    function dijkstra(src, dst, cost, limit) {
+      run++;
       const heap = [[0, src]];
-      dist[src] = 0;
+      dist[src] = 0; gen[src] = run; via[src] = -1;
       while (heap.length) {
-        // pop min
         const top = heap[0], last = heap.pop();
         if (heap.length) {
           heap[0] = last;
@@ -240,23 +279,30 @@
             const q = heap[i]; heap[i] = heap[m]; heap[m] = q; i = m;
           }
         }
-        const [d, u] = top;
+        const d = top[0], u = top[1];
         if (d > dist[u]) continue;
         if (u === dst) break;
-        for (const e of adj[u]) {
+        if (limit && d > limit) break;
+        const list = adj[u];
+        for (let k = 0; k < list.length; k++) {
+          const e = list[k];
           const v = eA[e] === u ? eB[e] : eA[e];
           const nd = d + cost(e);
-          if (nd < dist[v]) {
-            dist[v] = nd; via[v] = e;
+          if (nd === Infinity) continue;
+          if (gen[v] !== run || nd < dist[v]) {
+            dist[v] = nd; via[v] = e; gen[v] = run;
             heap.push([nd, v]);
             let i = heap.length - 1;
             while (i > 0) { const p = (i - 1) >> 1; if (heap[p][0] <= heap[i][0]) break; const q = heap[i]; heap[i] = heap[p]; heap[p] = q; i = p; }
           }
         }
       }
-      if (dist[dst] === Infinity) return null;
+      if (dst < 0 || gen[dst] !== run) return null;
+      return pathTo(src, dst);
+    }
+    function pathTo(src, dst) {
       const path = [];
-      for (let u = dst; u !== src;) { const e = via[u]; path.push(e); u = eA[e] === u ? eB[e] : eA[e]; }
+      for (let u = dst; u !== src;) { const e = via[u]; if (e < 0) return null; path.push(e); u = eA[e] === u ? eB[e] : eA[e]; }
       return path.reverse();
     }
 
@@ -268,24 +314,24 @@
 
     /* One loop: start -> 3 via points on a square of side r -> start. Each leg is a shortest
        path under `costOf`, and edges already used cost 4x so the loop does not retrace itself. */
-    function loopOnce(start, bearing, r, costOf, turn) {
+    function loopOnce(start, bearing, r, costOf, turn, allowPrivate) {
       const sx = nx[start], sy = ny[start];
       const angs = [bearing - turn * Math.PI / 4, bearing, bearing + turn * Math.PI / 4];
       const rads = [r, r * Math.SQRT2, r];
       const stops = [start];
       for (let i = 0; i < 3; i++) {
         const [x, y] = clampIn(sx + Math.sin(angs[i]) * rads[i], sy + Math.cos(angs[i]) * rads[i]);
-        const n = nearestNode(x, y, (k) => degree(k) >= 3).node;
+        const n = nearestNode(x, y, (k) => degree(k, allowPrivate) >= 3 && nodeOk(k, allowPrivate)).node;
         if (n < 0 || stops.includes(n)) return null;
         stops.push(n);
       }
       stops.push(start);
-      const used = new Uint8Array(ne);
+      const used = new Set();
       let edges = [];
       for (let leg = 0; leg < 4; leg++) {
-        const path = dijkstra(stops[leg], stops[leg + 1], (e) => costOf(e, leg) * (used[e] ? 4 : 1));
+        const path = dijkstra(stops[leg], stops[leg + 1], (e) => costOf(e, leg) * (used.has(e) ? 4 : 1));
         if (!path) return null;
-        for (const e of path) used[e] = 1;
+        for (const e of path) used.add(e);
         edges = edges.concat(path);
       }
       // drop out-and-back spurs (an edge walked and immediately walked back)
@@ -297,10 +343,10 @@
       return edges.length ? { edges, len } : null;
     }
 
-    function buildLoop(start, bearing, target, costOf, turn) {
+    function buildLoop(start, bearing, target, costOf, turn, allowPrivate) {
       let r = target / 5.2, best = null;
       for (let it = 0; it < 6; it++) {
-        const L = loopOnce(start, bearing, r, costOf, turn);
+        const L = loopOnce(start, bearing, r, costOf, turn, allowPrivate);
         if (!L) { r *= 0.85; continue; }
         if (!best || Math.abs(L.len - target) < Math.abs(best.len - target)) best = L;
         if (Math.abs(L.len - target) / target < 0.03) break;
@@ -309,11 +355,12 @@
       return best;
     }
 
-    /* Walk a loop from the start and stamp every sample with the time the runner reaches it. */
+    /* Walk a path from `start` and stamp every sample with the time the runner reaches it. */
     function trace(edges, start, startMs, paceMinKm) {
       const msPerM = paceMinKm * 60000 / 1000;
       const coords = []; // x, y per vertex
       const pts = [];    // {x, y, d, sun, b}
+      const nodeD = [0]; // distance at each graph node along the path
       let node = start, d = 0;
       const sunAt = new Map();
       const sunFor = (ms) => { const k = Math.round(ms / 60000); let s = sunAt.get(k); if (!s) { s = sun(new Date(k * 60000)); sunAt.set(k, s); } return s; };
@@ -334,8 +381,9 @@
         }
         d += eLen[e];
         node = fwd ? eB[e] : eA[e];
+        nodeD.push(d);
       }
-      return { coords, pts, len: d };
+      return { coords, pts, len: d, nodeD };
     }
 
     function measure(edges, start, startMs, paceMinKm) {
@@ -347,22 +395,23 @@
       for (const p of tr.pts) { const c = Math.min(nChunks - 1, Math.floor(p.d / size)); tot[c]++; if (p.sun) { lit[c]++; litAll++; } }
       const chunks = [];
       const dist = { sunny: 0, partial: 0, shaded: 0 };
-      let run = 0, longestShade = 0, longestSun = 0, runS = 0;
+      let shadeRun = 0, longestShade = 0, longestSun = 0, sunRun = 0;
       for (let c = 0; c < nChunks; c++) {
         const f = tot[c] ? lit[c] / tot[c] : (c ? chunks[c - 1].f : 0);
         const cls = f >= SUNNY ? 'sunny' : f < SHADED ? 'shaded' : 'partial';
         chunks.push({ f, cls, d0: c * size, d1: (c + 1) * size });
         dist[cls] += size;
-        if (cls === 'shaded') { run += size; longestShade = Math.max(longestShade, run); } else run = 0;
-        if (cls === 'sunny') { runS += size; longestSun = Math.max(longestSun, runS); } else runS = 0;
+        if (cls === 'shaded') { shadeRun += size; longestShade = Math.max(longestShade, shadeRun); } else shadeRun = 0;
+        if (cls === 'sunny') { sunRun += size; longestSun = Math.max(longestSun, sunRun); } else sunRun = 0;
       }
       // pedestrian mix and data quality
-      let ped = 0, major = 0, foot = 0;
+      let ped = 0, major = 0, foot = 0, priv = 0;
       const byName = new Map();
       for (const e of edges) {
         ped += PED_SCORE[eCls[e]] * eLen[e];
         if (eCls[e] >= 4) major += eLen[e];
         if (eCls[e] === 0) foot += eLen[e];
+        if (eFlag[e] & PRIVATE) priv += eLen[e];
         if (eName[e]) byName.set(eName[e], (byName.get(eName[e]) || 0) + eLen[e]);
       }
       const uniq = new Set(edges);
@@ -388,13 +437,14 @@
       const lowSun = midSun.alt < 8 * Math.PI / 180;
       if (lowSun && level > 0) level--; // long shadows multiply any height error
       const topName = [...byName.entries()].sort((a, b) => b[1] - a[1]).slice(0, 2).map((x) => gjson.names[x[0]]);
+      const L = tr.len || 1;
       return {
-        edges, start, coords: tr.coords, pts: tr.pts, chunks,
+        edges, start, coords: tr.coords, pts: tr.pts, chunks, nodeD: tr.nodeD,
         len: tr.len, durationS: tr.len * paceMinKm * 60 / 1000,
         sunShare: tr.pts.length ? litAll / tr.pts.length : 0,
         dist, longestShade, longestSun,
-        ped: ped / tr.len, majorShare: major / tr.len, footShare: foot / tr.len,
-        overlap: 1 - uniqLen / tr.len,
+        ped: ped / L, majorShare: major / L, footShare: foot / L, privateShare: priv / L,
+        overlap: 1 - uniqLen / L,
         quality, confidence: ['low', 'medium', 'high'][level], lowSun,
         heightMix: { tagged: q[0] + q[1], raster: q[2], default: q[3], block: q[4] },
         roads: topName,
@@ -408,26 +458,33 @@
       return both / Math.min(a.len, b.len);
     }
 
-    /* Generate, score and rank loops. Returns { routes: [best first], plain, stats }. */
+    const roadCost = (opt) => (e) => {
+      if ((eFlag[e] & PRIVATE) && !opt.allowPrivate) return Infinity;
+      let c = CLASS_COST[eCls[e]];
+      if (opt.avoidMajor && eCls[e] >= 4) c *= 2.5;
+      if (opt.preferFootpaths) c *= eCls[e] === 0 ? 0.8 : (eFlag[e] & 1 ? 0.9 : 1.1);
+      if (eFlag[e] & PRIVATE) c *= 1.15; // colony roads are allowed, public ones still come first
+      return eLen[e] * c;
+    };
+
+    /* Generate, score and rank loops. Returns { routes: [best first], plain, stats }.
+       The caller must have added the building tiles around the start first (see needBox). */
     function findRoutes(opt) {
       const t0 = Date.now();
       const mode = MODES[opt.mode] || MODES.sun;
       const target = opt.distanceM, startMs = opt.start.getTime();
-      const snap = nearestNode(opt.x, opt.y);
-      if (snap.node < 0 || snap.dist > 400) return { error: 'No mapped street within 400 m of that point. Pick a start closer to a road inside the pilot area.' };
-      const start = snap.node;
+      const sn = snap(opt.x, opt.y, opt.allowPrivate);
+      if (sn.node < 0 || sn.dist > 400) return { error: 'No mapped street within 400 m of that point. Pick a start closer to a road.' };
+      const start = sn.node;
       const totalMs = target * opt.paceMinKm * 60;
       // each of the 4 legs is costed with the sun as it will be when the runner is on that leg
       const legSlot = [0.125, 0.375, 0.625, 0.875].map((f) => slotOf(startMs + totalMs * f));
-      const road = (e) => {
-        let c = CLASS_COST[eCls[e]];
-        if (opt.avoidMajor && eCls[e] >= 4) c *= 2.5;
-        if (opt.preferFootpaths) c *= eCls[e] === 0 ? 0.8 : (eFlag[e] & 1 ? 0.9 : 1.1);
-        return eLen[e] * c;
-      };
+      const road = roadCost(opt);
       const sunny = (e, leg) => {
+        const c = road(e);
+        if (c === Infinity) return c;
         const f = edgeSun(e, legSlot[leg]);
-        return road(e) * (1 + mode.lambda * (mode.want ? 1 - f : f));
+        return c * (1 + mode.lambda * (mode.want ? 1 - f : f));
       };
       const cands = [];
       const add = (L, kind) => {
@@ -436,8 +493,9 @@
         m.kind = kind;
         cands.push(m);
       };
-      for (let k = 0; k < 16; k++) for (const turn of [1, -1]) add(buildLoop(start, k * Math.PI / 8, target, sunny, turn), 'sun');
-      for (let k = 0; k < 12; k++) add(buildLoop(start, k * Math.PI / 6, target, road, 1), 'plain');
+      for (let k = 0; k < 16; k++) for (const turn of [1, -1]) add(buildLoop(start, k * Math.PI / 8, target, sunny, turn, opt.allowPrivate), 'sun');
+      for (let k = 0; k < 12; k++) add(buildLoop(start, k * Math.PI / 6, target, road, 1, opt.allowPrivate), 'plain');
+      if (!cands.length) return { error: 'Could not build a loop from here. Try a start on a bigger street' + (opt.allowPrivate ? '.' : ', or allow colony roads.') };
 
       const w = mode.w;
       for (const m of cands) {
@@ -463,10 +521,90 @@
       const plain = plains.length ? plains[Math.floor((plains.length - 1) / 2)] : null;
       const plainRange = plains.length ? [plains[0].sunShare, plains[plains.length - 1].sunShare, plains.length] : null;
       return {
-        routes, plain, plainRange, start, snapDist: snap.dist,
+        routes, plain, plainRange, start, snapDist: sn.dist,
         distanceOff: !pool.length,
         stats: { ms: Date.now() - t0, candidates: cands.length, fit: pool.length },
       };
+    }
+
+    /* The box of ground whose buildings can matter for a loop of this length from (x, y):
+       a loop never gets further than half its length from the start, plus room for shadows. */
+    function needBox(x, y, distanceM) {
+      const r = Math.min(distanceM * 0.5, distanceM * 0.36 + 300) + 500;
+      return [x - r, y - r, x + r, y + r];
+    }
+
+    // ---------- following a run ----------
+    /* Nearest point of a route to (x, y). Looks first in a window around the last known
+       progress so that a loop passing close to itself does not make the dot jump. */
+    function locate(m, x, y, hintD) {
+      const c = m.coords;
+      if (!m.cum) { m.cum = [0]; for (let i = 2; i < c.length; i += 2) m.cum.push(m.cum[m.cum.length - 1] + Math.hypot(c[i] - c[i - 2], c[i + 1] - c[i - 1])); }
+      const cum = m.cum;
+      const scan = (lo, hi) => {
+        let best = null;
+        for (let i = 1; i < cum.length; i++) {
+          if (cum[i] < lo || cum[i - 1] > hi) continue;
+          const ax = c[i * 2 - 2], ay = c[i * 2 - 1], bx = c[i * 2], by = c[i * 2 + 1];
+          const ex = bx - ax, ey = by - ay, l2 = ex * ex + ey * ey;
+          const f = l2 > 0 ? Math.min(1, Math.max(0, ((x - ax) * ex + (y - ay) * ey) / l2)) : 0;
+          const qx = ax + ex * f, qy = ay + ey * f, off = Math.hypot(x - qx, y - qy);
+          if (!best || off < best.off) best = { off, d: cum[i - 1] + (cum[i] - cum[i - 1]) * f, x: qx, y: qy, bearing: Math.atan2(ex, ey) };
+        }
+        return best;
+      };
+      const local = hintD == null ? null : scan(hintD - 60, hintD + 350);
+      return local && local.off <= 40 ? local : (scan(-1, Infinity) || local);
+    }
+
+    /* Turns along a route: places where the path bends by 40 degrees or more at a junction. */
+    function turns(m) {
+      const out = [];
+      let node = m.start;
+      const dirOf = (e, from, atEnd) => {
+        // direction of travel over the last (atEnd) or first 15 m of edge e, entered at `from`
+        const p = ePts[e], fwd = eA[e] === from, len = eLen[e];
+        const d0 = atEnd ? Math.max(0, len - 15) : 0, d1 = atEnd ? len : Math.min(len, 15);
+        const a = along(p, fwd ? d0 : len - d0), b = along(p, fwd ? d1 : len - d1);
+        return Math.atan2(b[0] - a[0], b[1] - a[1]);
+      };
+      for (let i = 0; i < m.edges.length - 1; i++) {
+        const e = m.edges[i], nxt = m.edges[i + 1];
+        const mid = eA[e] === node ? eB[e] : eA[e];
+        if (adj[mid].length >= 3) {
+          let turn = (dirOf(nxt, mid, false) - dirOf(e, node, true)) * 180 / Math.PI;
+          turn = ((turn + 540) % 360) - 180;
+          const a = Math.abs(turn);
+          if (a >= 40) out.push({ d: m.nodeD[i + 1], deg: turn, kind: a > 150 ? 'u-turn' : (a > 110 ? 'sharp ' : a < 60 ? 'slight ' : '') + (turn < 0 ? 'left' : 'right'), name: gjson.names[eName[nxt]] || '' });
+        }
+        node = mid;
+      }
+      return out;
+    }
+
+    /* The runner has left the route at (x, y) with `d` metres of it done. Find the shortest
+       way back onto the part still ahead and return that path plus the rest, measured from now. */
+    function rejoin(m, x, y, d, nowMs, opt) {
+      const cur = snap(x, y, true);
+      if (cur.node < 0) return null;
+      const walk = (e) => eLen[e] * ((eFlag[e] & PRIVATE) && !opt.allowPrivate ? 3 : 1);
+      dijkstra(cur.node, -1, walk, 4000);
+      // nodes of the route in order: node k sits at m.nodeD[k]
+      let node = m.start, bestK = -1, bestCost = Infinity;
+      const seq = [node];
+      for (const e of m.edges) { node = eA[e] === node ? eB[e] : eA[e]; seq.push(node); }
+      for (let k = 0; k < seq.length; k++) {
+        if (m.nodeD[k] < d - 30 || gen[seq[k]] !== run) continue;
+        // a little weight on distance skipped, so we do not cut out half the loop for 20 m saved
+        const c = dist[seq[k]] + 0.15 * Math.max(0, m.nodeD[k] - d);
+        if (c < bestCost) { bestCost = c; bestK = k; }
+      }
+      if (bestK < 0) return null;
+      const back = pathTo(cur.node, seq[bestK]);
+      if (!back) return null;
+      const edges = back.concat(m.edges.slice(bestK));
+      if (!edges.length) return null;
+      return measure(edges, cur.node, nowMs, opt.paceMinKm);
     }
 
     /* Shadow outlines for drawing: for each building, its footprint slid along the shadow
@@ -475,7 +613,7 @@
     function shadowPolys(s, view) {
       const out = [];
       if (!s.up) return out;
-      for (let i = 0; i < nb; i++) {
+      for (let i = 0; i < bH.length; i++) {
         const b = i * 4;
         const L = Math.min(MAX_RAY, bH[i] / s.tan);
         // skip a building only when even its full shadow length cannot reach the view
@@ -501,10 +639,12 @@
 
     return {
       meta, toLngLat, toXY, bounds: [minX, minY, maxX, maxY],
-      sun, sunTimes, inSun, blocker, networkSun, nearestNode, findRoutes, measure, shadowPolys, slotOf,
-      buildings: { n: nb, h: bH, src: bSrc, ring: bRing, names: bjson.names, maxH },
-      graph: { nn, ne, nx, ny, eA, eB, eCls, eFlag, eLen, ePts, eName, names: gjson.names, classes: gjson.classes },
-      K: { SUNNY, SHADED, CHUNK, SAMPLE, MIN_ALT },
+      addTile, tilesIn, needBox,
+      sun, sunTimes, inSun, blocker, networkSun, nearestNode, snap, findRoutes, measure, shadowPolys, slotOf,
+      locate, turns, rejoin,
+      buildings: { h: bH, src: bSrc, ring: bRing, count: () => bH.length, version: () => version },
+      graph: { nn, ne, nx, ny, eA, eB, eCls, eFlag, eLen, ePts, eName, eTile, names: gjson.names, classes: gjson.classes },
+      K: { SUNNY, SHADED, CHUNK, SAMPLE, MIN_ALT, PRIVATE },
     };
   }
 
