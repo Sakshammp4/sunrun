@@ -1,0 +1,165 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>SunRun: run where the sun shines</title>
+<meta name="description" content="Pick a start, a distance and a time. SunRun finds the running loop with the most direct sunlight, using building shadows. Gurugram pilot.">
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Ccircle cx='16' cy='16' r='7' fill='%23f0a800'/%3E%3Cg stroke='%23f0a800' stroke-width='2.6' stroke-linecap='round'%3E%3Cpath d='M16 2v4M16 26v4M2 16h4M26 16h4M6 6l3 3M23 23l3 3M6 26l3-3M23 9l3-3'/%3E%3C/g%3E%3C/svg%3E">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Geist:wght@400;500;600&family=Instrument+Serif:ital@0;1&display=swap" rel="stylesheet">
+<link rel="stylesheet" href="vendor/maplibre-gl.css">
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<div id="app">
+
+  <aside id="panel">
+    <header class="brand">
+      <div class="brand-row">
+        <svg class="mark" viewBox="0 0 32 32" aria-hidden="true"><circle cx="16" cy="16" r="6.5"/><g stroke-linecap="round"><path d="M16 2.5v4M16 25.5v4M2.5 16h4M25.5 16h4M6.4 6.4l2.9 2.9M22.7 22.7l2.9 2.9M6.4 25.6l2.9-2.9M22.7 9.3l2.9-2.9"/></g></svg>
+        <h1>SunRun</h1>
+        <span class="chip" id="pilot-chip">Gurugram pilot</span>
+      </div>
+      <p class="tag">Run where the sun shines.</p>
+    </header>
+
+    <section class="setup" aria-label="Route setup">
+      <div class="field">
+        <div class="label-row"><label>Start</label><button class="link" id="btn-locate" type="button">Use my location</button></div>
+        <p class="hint" id="start-text">Tap the map to move the start pin.</p>
+      </div>
+
+      <div class="field">
+        <label>Distance</label>
+        <div class="seg" id="dist" role="radiogroup" aria-label="Distance">
+          <button type="button" data-v="3">3 km</button>
+          <button type="button" data-v="5" class="on">5 km</button>
+          <button type="button" data-v="10">10 km</button>
+          <span class="custom"><input id="dist-custom" type="number" min="1" max="15" step="0.5" placeholder="other" aria-label="Custom distance in km"></span>
+        </div>
+      </div>
+
+      <div class="field">
+        <div class="label-row"><label for="date">Start time</label><button class="link" id="btn-now" type="button">Now</button></div>
+        <div class="row"><input id="date" type="date"><input id="time" type="time" step="300"></div>
+      </div>
+
+      <div class="field">
+        <label>I want</label>
+        <div class="seg" id="mode" role="radiogroup" aria-label="Goal">
+          <button type="button" data-v="sun" class="on">Most sun</button>
+          <button type="button" data-v="balanced">Balanced</button>
+          <button type="button" data-v="shade">Most shade</button>
+        </div>
+      </div>
+
+      <div class="field two">
+        <div>
+          <label for="pace">Pace</label>
+          <select id="pace">
+            <option value="5">5:00 /km</option>
+            <option value="5.5">5:30 /km</option>
+            <option value="6">6:00 /km</option>
+            <option value="6.5" selected>6:30 /km</option>
+            <option value="7">7:00 /km</option>
+            <option value="7.5">7:30 /km</option>
+            <option value="8.5">8:30 /km</option>
+            <option value="11">Walk, 11:00 /km</option>
+          </select>
+        </div>
+        <div class="checks">
+          <label><input type="checkbox" id="avoid-major" checked> Avoid main roads</label>
+          <label><input type="checkbox" id="prefer-foot"> Prefer footpaths</label>
+        </div>
+      </div>
+
+      <button id="btn-find" class="primary" type="button">Find sunny routes</button>
+      <p class="status" id="status" role="status"></p>
+    </section>
+
+    <section id="results" aria-label="Routes"></section>
+
+    <footer class="foot">
+      <p>Clear-sky estimate from building shadows. Trees, clouds and flyovers are not in the model. Not a safety rating.</p>
+      <button class="link" id="btn-info" type="button">How it works and where the data comes from</button>
+    </footer>
+  </aside>
+
+  <main id="mapwrap">
+    <div id="map"></div>
+
+    <div class="hud" id="sun-hud" aria-live="polite">
+      <svg id="dial" viewBox="0 0 64 64" aria-hidden="true">
+        <circle cx="32" cy="32" r="26" class="ring"/>
+        <circle cx="32" cy="32" r="13" class="ring faint"/>
+        <text x="32" y="9" class="n">N</text>
+        <line id="dial-ray" x1="32" y1="32" x2="32" y2="6"/>
+        <circle id="dial-sun" cx="32" cy="6" r="5"/>
+      </svg>
+      <div>
+        <div class="clock" id="clock">08:00</div>
+        <div class="sub" id="sun-text">Sun 12° up, from the south-east</div>
+      </div>
+    </div>
+
+    <div class="layers" role="group" aria-label="Map layers">
+      <button type="button" id="l-shadows" class="on" title="Building shadows">Shadows</button>
+      <button type="button" id="l-streets" title="Colour every street by sun or shade at this time">Street sun map</button>
+      <button type="button" id="l-3d" class="on" title="Tilt the map">3D</button>
+      <button type="button" id="l-source" title="Colour buildings by where their height comes from">Height source</button>
+      <button type="button" id="l-theme" title="Switch map look">Dark</button>
+    </div>
+
+    <div class="legend" id="legend">
+      <span><i class="k sunny"></i>Sunny</span>
+      <span><i class="k partial"></i>Part shade</span>
+      <span><i class="k shaded"></i>Shaded</span>
+      <span class="note" id="legend-note"></span>
+    </div>
+
+    <div class="timebar">
+      <button type="button" id="btn-play" aria-label="Play the day">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><path id="play-icon" d="M7 4.5v15l13-7.5z"/></svg>
+      </button>
+      <div class="track">
+        <input id="slider" type="range" min="360" max="1140" step="5" value="480" aria-label="Time of day">
+        <div class="ticks"><span id="t-rise">sunrise</span><span id="t-noon">noon</span><span id="t-set">sunset</span></div>
+      </div>
+    </div>
+
+    <div class="banner" id="banner" hidden></div>
+  </main>
+</div>
+
+<dialog id="info">
+  <form method="dialog"><button class="close" aria-label="Close">Close</button></form>
+  <h2>How SunRun works</h2>
+  <ol>
+    <li><b>Sun.</b> For your date and time it works out where the sun is in the sky (direction and height) for Gurugram.</li>
+    <li><b>Shadows.</b> Every building is a box: its footprint from OpenStreetMap, its height from a tag or from Google's Open Buildings 2.5D satellite estimate. A spot on a street is shaded when a building stands between it and the sun.</li>
+    <li><b>Your pace.</b> A loop is checked point by point at the time you will actually reach each point, not only at the start time.</li>
+    <li><b>Loops.</b> It builds around twenty loops of your distance from the start, scores each one on sun, street type, distance fit and data quality, and shows the best three next to a plain loop that ignores the sun.</li>
+  </ol>
+  <h3>The data in this pilot</h3>
+  <div id="info-data"></div>
+  <h3>What it does not know</h3>
+  <ul>
+    <li>Trees. OpenStreetMap has almost none mapped here, so real streets can be shadier than shown.</li>
+    <li>Clouds, fog and smog. This is a clear-sky estimate.</li>
+    <li>Flyovers, the metro viaduct, walls and hoardings.</li>
+    <li>Footpath quality, traffic, dogs, lighting or safety. Street type is the only signal.</li>
+    <li>Most building heights are estimates, and early or late in the day a small height error moves a shadow a long way.</li>
+  </ul>
+  <h3>Your feedback</h3>
+  <p>Feedback you give is saved only in this browser. <button class="link" id="btn-export" type="button">Download it as a file</button></p>
+  <p class="credits">Map data © OpenStreetMap contributors (ODbL). Heights: Google Open Buildings 2.5D Temporal (CC BY 4.0). Basemap tiles: OpenFreeMap. Sun maths: SunCalc. Map: MapLibre GL JS.</p>
+</dialog>
+
+<script src="vendor/suncalc.js"></script>
+<script src="vendor/maplibre-gl.js"></script>
+<script src="engine.js"></script>
+<script src="app.js"></script>
+</body>
+</html>
