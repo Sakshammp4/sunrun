@@ -1,6 +1,7 @@
 // Screenshots of the running app, to judge the real render.
 //   node shots.cjs <out dir> [name=url-hash ...] [--mobile] [--eval "js"]
-// Needs the app running on http://127.0.0.1:8790 (double-click ../run.command first).
+// Needs the app running on http://127.0.0.1:8790 (double-click ../run.command first),
+// or set SUNRUN_URL to test another copy, such as the hosted one.
 const { execSync } = require('child_process');
 const path = require('path');
 const { chromium } = require(path.join(execSync('npm root -g').toString().trim(), 'playwright'));
@@ -18,7 +19,7 @@ const { chromium } = require(path.join(execSync('npm root -g').toString().trim()
   page.on('pageerror', (e) => errors.push('PAGE ' + e.message));
   for (const s of shots.length ? shots : ['home=']) {
     const [name, hash] = s.split('=');
-    await page.goto('http://127.0.0.1:8790/index.html' + (hash ? '#' + hash : ''), { waitUntil: 'load' });
+    await page.goto((process.env.SUNRUN_URL || 'http://127.0.0.1:8790/index.html') + (hash ? '#' + hash : ''), { waitUntil: 'load' });
     await page.waitForFunction(() => window.sunrun && window.sunrun.st.result !== null && window.sunrun.map.loaded(), null, { timeout: 60000 }).catch(() => errors.push('timeout waiting for app'));
     if (ev) await page.evaluate(ev);
     await page.waitForTimeout(2500);

@@ -130,14 +130,9 @@
     // once, so where two shadows overlap the ground does not get darker twice
     map.addLayer({ id: 'shadow', type: 'fill-extrusion', source: 'shadow', paint: { 'fill-extrusion-color': L.shadow, 'fill-extrusion-opacity': L.shadowOp, 'fill-extrusion-height': 0, 'fill-extrusion-vertical-gradient': false } });
 
-    // every street, coloured by sun at the viewed time (off until asked for)
-    const net = [];
-    for (let e = 0; e < E.graph.ne; e++) {
-      const p = E.graph.ePts[e], c = [];
-      for (let k = 0; k < p.length; k += 2) c.push(E.toLngLat(p[k], p[k + 1]));
-      net.push({ type: 'Feature', id: e, properties: {}, geometry: { type: 'LineString', coordinates: c } });
-    }
-    map.addSource('net', { type: 'geojson', data: fc(net) });
+    // every street, coloured by sun at the viewed time. 61,868 lines are heavy for a phone, so
+    // the source stays empty until the street sun map is switched on (see fillNet)
+    map.addSource('net', { type: 'geojson', data: empty });
     map.addLayer({ id: 'net', type: 'line', source: 'net', minzoom: 12.5, layout: { visibility: 'none', 'line-cap': 'round' }, paint: {
       'line-color': netColor(), 'line-width': zw(0.6, 5), 'line-opacity': ['match', ['coalesce', ['feature-state', 'c'], -1], 2, 0.9, 1, 0.7, 0, 0.5, 0],
     } });
@@ -275,8 +270,21 @@
   });
 
   const netClass = new Int8Array(E.graph.ne).fill(-1);
+  let netFilled = false;
+  function fillNet() {
+    if (netFilled) return;
+    netFilled = true;
+    const net = [];
+    for (let e = 0; e < E.graph.ne; e++) {
+      const p = E.graph.ePts[e], c = [];
+      for (let k = 0; k < p.length; k += 2) c.push(E.toLngLat(p[k], p[k + 1]));
+      net.push({ type: 'Feature', id: e, properties: {}, geometry: { type: 'LineString', coordinates: c } });
+    }
+    map.getSource('net').setData(fc(net));
+  }
   function drawStreets() {
     if (!st.streets) return;
+    fillNet();
     const f = E.networkSun(st.view, (key) => tileReady.has(key));
     for (let e = 0; e < E.graph.ne; e++) {
       const c = !tileReady.has(E.graph.eTile[e]) ? -1 : f[e] >= E.K.SUNNY ? 2 : f[e] < E.K.SHADED ? 0 : 1;
